@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Light Wars AR</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #070b14; color: #f1f5f9;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #camera-bg {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; z-index: 1; display: none;
+    }
+    #ar-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      z-index: 2; pointer-events: none;
+    }
+    .screen {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: center;
+      padding: 16px; background: rgba(7, 11, 20, 0.92);
+    }
+    .screen.hidden { display: none; }
+    .card {
+      width: 100%; max-width: 420px;
+      background: #111827; border: 1px solid #1f2937;
+      border-radius: 16px; padding: 20px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+    }
+    h1 { font-size: 24px; text-align: center; margin-bottom: 6px; color: #38bdf8; }
+    .sub { font-size: 13px; color: #94a3b8; text-align: center; margin-bottom: 16px; }
+    label { display: block; font-size: 13px; color: #cbd5e1; margin: 10px 0 6px; }
+    input, select {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 15px;
+    }
+    .row { display: flex; gap: 8px; }
+    .mode-btn {
+      flex: 1; padding: 10px; border-radius: 10px;
+      border: 1px solid #334155; background: #0f172a; color: #cbd5e1;
+      font-weight: 600; cursor: pointer;
+    }
+    .mode-btn.active {
+      background: #0284c7; border-color: #38bdf8; color: #fff;
+    }
+    .btn {
+      width: 100%; padding: 12px; border: none; border-radius: 12px;
+      font-size: 15px; font-weight: 700; cursor: pointer; margin-top: 12px;
+    }
+    .btn-primary { background: #22c55e; color: #052e16; }
+    .btn-secondary { background: #2563eb; color: #fff; }
+    .btn-danger { background: #ef4444; color: #fff; }
+    .btn-ghost { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    .msg { min-height: 20px; font-size: 13px; color: #f87171; margin-top: 8px; text-align: center; }
+
+    #hud {
+      position: fixed; inset: 0; z-index: 10; pointer-events: none;
+      display: none; flex-direction: column; justify-content: space-between; padding: 14px;
+    }
+    #hud.active { display: flex; }
+    .hud-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+    .pill {
+      background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 12px; padding: 8px 12px; font-size: 13px; backdrop-filter: blur(6px);
+    }
+    .hp-bar {
+      width: 140px; height: 10px; background: #1e293b; border-radius: 999px;
+      overflow: hidden; margin-top: 6px;
+    }
+    .hp-fill {
+      height: 100%; width: 100%; background: #22c55e; transition: width 0.2s;
+    }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 36px; height: 36px; border: 2px solid rgba(56, 189, 248, 0.9);
+      border-radius: 50%; z-index: 11; pointer-events: none;
+    }
+    #crosshair::after {
+      content: ''; position: absolute; left: 50%; top: 50%;
+      width: 6px; height: 6px; background: #ef4444; border-radius: 50%;
+      transform: translate(-50%, -50%);
+    }
+    .hud-bottom {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      pointer-events: auto;
+    }
+    #fire-btn {
+      flex: 1; padding: 16px; border-radius: 16px; border: none;
+      background: #ef4444; color: #fff; font-size: 18px; font-weight: 800; cursor: pointer;
+    }
+    .player-list {
+      margin-top: 10px; background: #0f172a; border-radius: 10px;
+      padding: 10px; font-size: 13px; max-height: 140px; overflow-y: auto;
+    }
+    .room-code-box {
+      font-size: 28px; font-weight: 800; letter-spacing: 6px;
+      text-align: center; color: #38bdf8; margin: 8px 0;
+    }
+    #toast {
+      position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+      z-index: 30; background: rgba(15, 23, 42, 0.92); color: #fff;
+      padding: 8px 14px; border-radius: 999px; font-size: 13px;
+      display: none; border: 1px solid #38bdf8;
+    }
+  </style>
+</head>
+<body>
+  <video id="camera-bg" autoplay playsinline muted></video>
+  <canvas id="ar-canvas"></canvas>
+  <div id="crosshair" style="display:none;"></div>
+  <div id="toast"></div>
+
+  <!-- หน้าล็อบบี้ -->
+  <div id="lobby-screen" class="screen">
+    <div class="card">
+      <h1>LIGHT WARS AR</h1>
+      <p class="sub" id="conn-status">กำลังเชื่อมต่อเซิร์ฟเวอร์...</p>
+
+      <label>ชื่อผู้เล่น</label>
+      <input id="player-name" type="text" maxlength="16" placeholder="เช่น Player 1" value="Player" />
+
+      <label>โหมดการเล่น</label>
+      <div class="row">
+        <button type="button" class="mode-btn active" data-mode="1v1">1v1 (2 คน)</button>
+        <button type="button" class="mode-btn" data-mode="group">กลุ่ม (สูงสุด 6 คน)</button>
+      </div>
+
+      <div id="group-options" style="display:none;">
+        <label>จำนวนผู้เล่นสูงสุด</label>
+        <select id="max-players">
+          <option value="3">3 คน</option>
+          <option value="4" selected>4 คน</option>
+          <option value="6">6 คน</option>
+        </select>
+      </div>
+
+      <label>ค่าพลังชีวิตเริ่มต้น (HP: 100 - 500)</label>
+      <input id="max-hp" type="number" min="100" max="500" step="10" value="200" />
+
+      <button type="button" id="create-room-btn" class="btn btn-primary">สร้างห้องใหม่</button>
+
+      <hr style="border-color:#1f2937; margin:16px 0;" />
+
+      <label>เข้าร่วมห้องด้วยรหัส 5 หลัก</label>
+      <div class="row">
+        <input id="join-code-input" type="text" inputmode="numeric" maxlength="5" placeholder="รหัส 5 หลัก" />
+        <button type="button" id="join-room-btn" class="btn btn-secondary" style="width:auto; margin-top:0; padding:0 18px;">เข้าห้อง</button>
+      </div>
+
+      <div id="lobby-msg" class="msg"></div>
+    </div>
+  </div>
+
+  <!-- หน้าห้องรอ / ก่อนเริ่ม -->
+  <div id="room-screen" class="screen hidden">
+    <div class="card">
+      <h1>ห้องเกม</h1>
+      <div class="room-code-box" id="room-code-display">-----</div>
+      <p class="sub" id="room-info-display">โหมด: - | HP: -</p>
+
+      <div class="player-list" id="room-players-list"></div>
+
+      <button type="button" id="start-match-btn" class="btn btn-primary" style="display:none;">เริ่มเกม</button>
+      <button type="button" id="leave-room-btn" class="btn btn-ghost">ออกจากห้อง</button>
+      <div id="room-msg" class="msg"></div>
+    </div>
+  </div>
+
+  <!-- หน้า HUD ระหว่างเล่น -->
+  <div id="hud">
+    <div class="hud-top">
+      <div class="pill">
+        <div>ห้อง: <strong id="hud-room-code">-----</strong></div>
+        <div id="hud-gps" style="font-size:11px; color:#94a3b8; margin-top:2px;">GPS: กำลังค้นหา...</div>
+      </div>
+      <div class="pill">
+        <div>HP: <strong id="hud-hp-text">200 / 200</strong> | คิล: <strong id="hud-kills">0</strong></div>
+        <div class="hp-bar"><div id="hud-hp-fill" class="hp-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <button type="button" id="hud-leave-btn" class="btn btn-danger" style="width:auto; margin-top:0; padding:14px 16px;">ออก</button>
+      <button type="button" id="fire-btn">ยิง (FIRE)</button>
+    </div>
+  </div>
+
+  <script>
+    const socket = io({ transports: ['websocket', 'polling'] });
+
+    let selectedMode = '1v1';
+    let currentRoom = null;
+    let myHp = 200;
+    let myMaxHp = 200;
+    let myKills = 0;
+    let myPos = { lat: null, lng: null, heading: 0 };
+    let otherPlayers = {};
+    let gpsWatchId = null;
+
+    const connStatus = document.getElementById('conn-status');
+    const lobbyScreen = document.getElementById('lobby-screen');
+    const roomScreen = document.getElementById('room-screen');
+    const hud = document.getElementById('hud');
+    const crosshair = document.getElementById('crosshair');
+    const lobbyMsg = document.getElementById('lobby-msg');
+    const roomMsg = document.getElementById('room-msg');
+
+    function showToast(text) {
+      const t = document.getElementById('toast');
+      t.textContent = text;
+      t.style.display = 'block';
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => { t.style.display = 'none'; }, 2200);
+    }
+
+    function showScreen(name) {
+      lobbyScreen.classList.toggle('hidden', name !== 'lobby');
+      roomScreen.classList.toggle('hidden', name !== 'room');
+      hud.classList.toggle('active', name !== 'game');
+      crosshair.style.display = name === 'game' ? 'block' : 'none';
+    }
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 500);
+    const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('ar-canvas'), alpha: true, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const targetMeshes = {};
+    const targetGeo = new THREE.OctahedronGeometry(1.2, 0);
+
+    function syncTargetMeshes() {
+      const activeIds = new Set(Object.keys(otherPlayers).filter(id => id !== socket.id));
+      Object.keys(targetMeshes).forEach(id => {
+        if (!activeIds.has(id)) {
+          scene.remove(targetMeshes[id]);
+          delete targetMeshes[id];
+        }
+      });
+
+      let idx = 0;
+      activeIds.forEach(id => {
+        if (!targetMeshes[id]) {
+          const mat = new THREE.MeshBasicMaterial({ color: 0xff3b30, wireframe: true });
+          const mesh = new THREE.Mesh(targetGeo, mat);
+          scene.add(mesh);
+          targetMeshes[id] = mesh;
+        }
+        const angle = ((idx - (activeIds.size - 1) / 2) * 0.45) - (myPos.heading || 0) * (Math.PI / 180);
+        const dist = 10;
+        targetMeshes[id].position.set(Math.sin(angle) * dist, 0, -Math.cos(angle) * dist);
+        targetMeshes[id].rotation.y += 0.04;
+        idx++;
+      });
+    }
+
+    function renderLoop() {
+      requestAnimationFrame(renderLoop);
+      syncTargetMeshes();
+      renderer.render(scene, camera);
+    }
+    renderLoop();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    async function startSensors() {
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+          const vid = document.getElementById('camera-bg');
+          vid.srcObject = stream;
+          vid.style.display = 'block';
+        }
+      } catch (_) {}
+
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try { await DeviceOrientationEvent.requestPermission(); } catch (_) {}
+      }
+      window.addEventListener('deviceorientation', (e) => {
+        const heading = typeof e.webkitCompassHeading === 'number'
+          ? e.webkitCompassHeading
+          : (typeof e.alpha === 'number' ? (360 - e.alpha) % 360 : myPos.heading);
+        myPos.heading = heading || 0;
+        if (currentRoom) {
+          socket.emit('updatePosition', {
+            code: currentRoom.code,
+            lat: myPos.lat,
+            lng: myPos.lng,
+            heading: myPos.heading
+          });
+        }
+      });
+
+      if (navigator.geolocation && !gpsWatchId) {
+        gpsWatchId = navigator.geolocation.watchPosition((pos) => {
+          myPos.lat = pos.coords.latitude;
+          myPos.lng = pos.coords.longitude;
+          document.getElementById('hud-gps').textContent =
+            `GPS: ${myPos.lat.toFixed(5)}, ${myPos.lng.toFixed(5)}`;
+          if (currentRoom) {
+            socket.emit('updatePosition', {
+              code: currentRoom.code,
+              lat: myPos.lat,
+              lng: myPos.lng,
+              heading: myPos.heading
+            });
+          }
+        }, () => {
+          document.getElementById('hud-gps').textContent = 'GPS: ไม่สามารถเข้าถึงตำแหน่งได้';
+        }, { enableHighAccuracy: true });
+      }
+    }
+
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        selectedMode = btn.dataset.mode;
+        document.getElementById('group-options').style.display = selectedMode === 'group' ? 'block' : 'none';
+      });
+    });
+
+    document.getElementById('create-room-btn').addEventListener('click', () => {
+      lobbyMsg.textContent = '';
+      const name = document.getElementById('player-name').value.trim() || 'Player';
+      const maxPlayers = Number(document.getElementById('max-players').value) || 4;
+      const maxHp = Math.max(100, Math.min(500, Number(document.getElementById('max-hp').value) || 200));
+
+      socket.emit('createRoom', { mode: selectedMode, maxPlayers, maxHp, name }, (res) => {
+        if (!res || !res.ok) {
+          lobbyMsg.textContent = (res && res.error) || 'สร้างห้องไม่สำเร็จ';
+          return;
+        }
+        currentRoom = res.room;
+        renderRoom(res.room);
+        showScreen('room');
+      });
+    });
+
+    document.getElementById('join-room-btn').addEventListener('click', () => {
+      lobbyMsg.textContent = '';
+      const code = document.getElementById('join-code-input').value.trim();
+      const name = document.getElementById('player-name').value.trim() || 'Player';
+
+      if (!/^\d{5}$/.test(code)) {
+        lobbyMsg.textContent = 'กรุณากรอกรหัสห้อง 5 หลักให้ถูกต้อง';
+        return;
+      }
+
+      socket.emit('joinRoom', { code, name }, (res) => {
+        if (!res || !res.ok) {
+          lobbyMsg.textContent = (res && res.error) || 'ไม่พบรหัสห้องนี้';
+          return;
+        }
+        currentRoom = res.room;
+        renderRoom(res.room);
+        showScreen('room');
+      });
+    });
+
+    document.getElementById('start-match-btn').addEventListener('click', () => {
+      if (!currentRoom) return;
+      socket.emit('startMatch', { code: currentRoom.code });
+    });
+
+    function leaveRoomNow() {
+      if (currentRoom) {
+        socket.emit('leaveRoom', { code: currentRoom.code });
+      }
+      currentRoom = null;
+      otherPlayers = {};
+      myKills = 0;
+      showScreen('lobby');
+    }
+
+    document.getElementById('leave-room-btn').addEventListener('click', leaveRoomNow);
+    document.getElementById('hud-leave-btn').addEventListener('click', leaveRoomNow);
+
+    document.getElementById('fire-btn').addEventListener('click', () => {
+      if (!currentRoom) return;
+      const enemyIds = Object.keys(otherPlayers).filter(id => id !== socket.id);
+      if (enemyIds.length === 0) {
+        showToast('ยังไม่มีผู้เล่นอื่นในห้อง');
+        return;
+      }
+      const targetId = enemyIds[0];
+      socket.emit('playerHit', {
+        code: currentRoom.code,
+        targetId,
+        damage: 25,
+        distance: 10
+      });
+      showToast('ยิงออกไป!');
+    });
+
+    function renderRoom(room) {
+      currentRoom = room;
+      otherPlayers = { ...(room.players || {}) };
+      const me = room.players[socket.id];
+      if (me) {
+        myHp = me.hp;
+        myMaxHp = me.maxHp;
+        myKills = me.kills || 0;
+      }
+
+      document.getElementById('room-code-display').textContent = room.code;
+      document.getElementById('room-info-display').textContent =
+        `โหมด: ${room.mode === '1v1' ? '1v1' : 'กลุ่ม'} (${Object.keys(room.players).length}/${room.maxPlayers}) | HP: ${room.maxHp}`;
+
+      const listEl = document.getElementById('room-players-list');
+      listEl.innerHTML = Object.values(room.players).map(p =>
+        `<div>• ${p.name} ${p.id === socket.id ? '(คุณ)' : ''} ${p.id === room.hostId ? '[หัวหน้าห้อง]' : ''}</div>`
+      ).join('');
+
+      const startBtn = document.getElementById('start-match-btn');
+      startBtn.style.display = room.hostId === socket.id ? 'block' : 'none';
+      document.getElementById('hud-room-code').textContent = room.code;
+      updateHpHud();
+    }
+
+    function updateHpHud() {
+      document.getElementById('hud-hp-text').textContent = `${myHp} / ${myMaxHp}`;
+      document.getElementById('hud-kills').textContent = myKills;
+      const pct = Math.max(0, Math.min(100, (myHp / myMaxHp) * 100));
+      const fill = document.getElementById('hud-hp-fill');
+      fill.style.width = `${pct}%`;
+      fill.style.background = pct > 50 ? '#22c55e' : (pct > 25 ? '#eab308' : '#ef4444');
+    }
+
+    socket.on('connect', () => {
+      connStatus.textContent = 'เชื่อมต่อเซิร์ฟเวอร์เรียบร้อยแล้ว';
+      connStatus.style.color = '#4ade80';
+    });
+
+    socket.on('disconnect', () => {
+      connStatus.textContent = 'ขาดการเชื่อมต่อจากเซิร์ฟเวอร์ กำลังเชื่อมต่อใหม่...';
+      connStatus.style.color = '#f87171';
+    });
+
+    socket.on('roomUpdate', (room) => {
+      renderRoom(room);
+    });
+
+    socket.on('matchStarted', async (room) => {
+      renderRoom(room);
+      showScreen('game');
+      await startSensors();
+      showToast('เริ่มเกมแล้ว!');
+    });
+
+    socket.on('playerMoved', ({ id, lat, lng, heading }) => {
+      if (!otherPlayers[id]) otherPlayers[id] = { id };
+      otherPlayers[id].lat = lat;
+      otherPlayers[id].lng = lng;
+      otherPlayers[id].heading = heading;
+    });
+
+    socket.on('hitEvent', ({ shooterId, targetId, damage, newHp }) => {
+      if (otherPlayers[targetId]) otherPlayers[targetId].hp = newHp;
+      if (targetId === socket.id) {
+        myHp = newHp;
+        updateHpHud();
+        showToast(`คุณโดนยิง -${damage} HP!`);
+      } else if (shooterId === socket.id) {
+        showToast(`ยิงโดนเป้าหมาย -${damage} HP!`);
+      }
+    });
+
+    socket.on('playerEliminated', ({ shooterId, targetId, room }) => {
+      if (room && room.players && room.players[socket.id]) {
+        myKills = room.players[socket.id].kills || 0;
+      }
+      updateHpHud();
+      if (targetId === socket.id) {
+        showToast('คุณถูกกำจัดแล้ว!');
+      } else if (shooterId === socket.id) {
+        showToast('กำจัดเป้าหมายสำเร็จ!');
+      }
+    });
+  </script>
+</body>
+</html>
